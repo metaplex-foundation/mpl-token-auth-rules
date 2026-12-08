@@ -68,9 +68,10 @@ jobs:
           else
             TYPE=ref
           fi
+          REF_PATH="$(jq -rn --arg r "$GIT_REF" '$r | @uri | gsub("%2F"; "/")')"
           if [ "$TYPE" = release ]; then
             # Only an existing tag skips build and test; a branch named like one does not.
-            OBJ="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GIT_REF}" --jq '.object.type + " " + .object.sha')" \
+            OBJ="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${REF_PATH}" --jq '.object.type + " " + .object.sha')" \
               || { echo "::error::'$GIT_REF' is not an existing tag of this repository"; exit 1; }
             read -r OBJ_TYPE SHA <<< "$OBJ"
             if [ "$OBJ_TYPE" = tag ]; then
@@ -80,7 +81,7 @@ jobs:
           elif [ -z "$GIT_REF" ]; then
             SHA="$GITHUB_SHA"
           else
-            SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GIT_REF}" --jq .sha)" \
+            SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${REF_PATH}" --jq .sha)" \
               || { echo "::error::'$GIT_REF' is not a commit, branch or tag of this repository"; exit 1; }
           fi
           echo "type=$TYPE" >> "$GITHUB_OUTPUT"
