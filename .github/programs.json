@@ -1,0 +1,30 @@
+{
+  "$comment": "Program descriptors for the shared CI in metaplex-foundation/actions. Toolchain pins live in .github/.env.",
+  "programs": [
+    {
+      "name": "token-auth-rules",
+      "package": "mpl-token-auth-rules",
+      "library": "mpl_token_auth_rules",
+      "workspace": "programs/token-auth-rules",
+      "deploy": {
+        "program_id": "auth9SigNpDKz4sJJ1DfCTuZrZNSAgh9sFD3rboVmgg",
+        "spill_address": "botTxAkJhuCtNNn9xsH8fHJjzTkcN6XD4dR3R5hkzV2",
+        "repo_visibility": "public",
+        "clusters": {
+          "devnet": {
+            "type": "squads",
+            "multisig": "Gs6jZWxXFvmZtBcyYr6fBXX5ikwRTemBDS4f6kFuB31U",
+            "vault": "Fsxr5WVKZZoeb7xgwTWRHymSRVGY9vk7m5B5GPu1KU59",
+            "program_index": 3
+          },
+          "mainnet-beta": {
+            "type": "squads",
+            "multisig": "EADFTJ9b6yPAqyRjhz1scirvWhggMSWTt1BgBjKgm5wT",
+            "vault": "bfQVv6niKVgEURYqQ1beJmiEQQN7MrvLRvk3mZGFubb",
+            "program_index": 3
+          }
+        }
+      }
+    }
+  ]
+}
