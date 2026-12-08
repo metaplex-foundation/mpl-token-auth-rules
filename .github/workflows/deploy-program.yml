@@ -3,13 +3,17 @@ name: Deploy Program
 on:
   workflow_dispatch:
     inputs:
+      git_ref:
+        description: Release tag (release/token-auth-rules@1.5.2) or commit to deploy
+        required: true
+        type: string
+        default: main
       program:
         description: Program
         required: true
         default: token-auth-rules
         type: choice
-        options:
-          - token-auth-rules
+        options: [token-auth-rules]
       cluster:
         description: Cluster environment
         required: true
@@ -18,146 +22,129 @@ on:
         options:
           - devnet
           - mainnet-beta
-      publish_crate:
-        description: Release cargo crate
-        required: true
+      dry_run:
+        description: Dry run
+        required: false
         type: boolean
         default: false
-      bump:
-        description: Version bump
-        required: true
-        default: patch
-        type: choice
-        options:
-          - patch
-          - minor
-          - major
 
-env:
-  CACHE: true
+permissions: {}
+
+concurrency:
+  # One deploy per program and cluster at a time; a running deploy is never cancelled.
+  group: deploy-${{ inputs.program }}-${{ inputs.cluster }}
+  cancel-in-progress: false
 
 jobs:
+  check_tag:
+    name: Check tag
+    runs-on: ubuntu-latest
+    permissions:
+      # Confirms the release tag exists and resolves the ref to a commit.
+      contents: read
+    outputs:
+      type: ${{ steps.set_type.outputs.type }}
+      sha: ${{ steps.set_type.outputs.sha }}
+    steps:
+      - name: Check tag
+        id: set_type
+        env:
+          GIT_REF: ${{ inputs.git_ref }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROGRAM: ${{ inputs.program }}
+        run: |
+          # A release tag deploys the asset attached to the GitHub release; any
+          # other ref is built and tested first.
+          case "$PROGRAM" in
+            token-auth-rules) TAG=token-auth-rules ;;
+            *) echo "::error::unknown program '$PROGRAM'"; exit 1 ;;
+          esac
+          if [[ "$GIT_REF" == release/*@* ]]; then
+            if [[ "$GIT_REF" != "release/${TAG}@"* ]]; then
+              echo "::error::'$GIT_REF' is not a release tag of $PROGRAM (expected release/${TAG}@<version>)"
+              exit 1
+            fi
+            TYPE=release
+          else
+            TYPE=ref
+          fi
+          REF_PATH="$(jq -rn --arg r "$GIT_REF" '$r | @uri | gsub("%2F"; "/")')"
+          if [ "$TYPE" = release ]; then
+            # Only an existing tag skips build and test; a branch named like one does not.
+            OBJ="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${REF_PATH}" --jq '.object.type + " " + .object.sha')" \
+              || { echo "::error::'$GIT_REF' is not an existing tag of this repository"; exit 1; }
+            read -r OBJ_TYPE SHA <<< "$OBJ"
+            if [ "$OBJ_TYPE" = tag ]; then
+              # Annotated tag: follow it to the commit.
+              SHA="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${SHA}" --jq .object.sha)"
+            fi
+          elif [ -z "$GIT_REF" ]; then
+            SHA="$GITHUB_SHA"
+          else
+            SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${REF_PATH}" --jq .sha)" \
+              || { echo "::error::'$GIT_REF' is not a commit, branch or tag of this repository"; exit 1; }
+          fi
+          echo "type=$TYPE" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "$GIT_REF -> $SHA ($TYPE)"
+
   build_programs:
     name: Programs
-    uses: ./.github/workflows/build-programs.yml
-    secrets: inherit
+    if: needs.check_tag.outputs.type == 'ref'
+    needs: check_tag
+    uses: metaplex-foundation/actions/.github/workflows/build-programs.yml@bdcc4b3088cd701316da79665c6da255fccbc798 # v2.2.6
+    permissions:
+      contents: read
+    with:
+      git_ref: ${{ needs.check_tag.outputs.sha }}
 
   test_programs:
     name: Programs
-    needs: build_programs
-    uses: ./.github/workflows/test-programs.yml
-    secrets: inherit
+    if: needs.check_tag.outputs.type == 'ref'
+    needs: [check_tag, build_programs]
+    uses: metaplex-foundation/actions/.github/workflows/test-programs.yml@bdcc4b3088cd701316da79665c6da255fccbc798 # v2.2.6
+    permissions:
+      contents: read
     with:
       program_matrix: '["${{ inputs.program }}"]'
+      git_ref: ${{ needs.check_tag.outputs.sha }}
+      runner: ubuntu-latest-16-cores
 
   test_js:
     name: JS client
-    needs: test_programs
-    uses: ./.github/workflows/test-js.yml
-    secrets: inherit
+    if: needs.check_tag.outputs.type == 'ref'
+    needs: [check_tag, build_programs]
+    uses: metaplex-foundation/actions/.github/workflows/test-js-client.yml@bdcc4b3088cd701316da79665c6da255fccbc798 # v2.2.6
+    permissions:
+      contents: read
+    with:
+      git_ref: ${{ needs.check_tag.outputs.sha }}
 
-  deploy_program:
-    name: Program / Deploy
-    runs-on: ubuntu-latest-16-cores
-    needs: test_js
+  deploy:
+    name: Program
+    if: |
+      !cancelled() && !failure()
+      && needs.check_tag.result == 'success'
+      && (needs.check_tag.outputs.type == 'release'
+          || (needs.build_programs.result == 'success'
+          && needs.test_js.result == 'success'
+          && needs.test_programs.result == 'success'))
+    needs: [check_tag, build_programs, test_js, test_programs]
+    uses: metaplex-foundation/actions/.github/workflows/deploy-program.yml@bdcc4b3088cd701316da79665c6da255fccbc798 # v2.2.6
     permissions:
       contents: write
-    steps:
-      - name: Git checkout
-        uses: actions/checkout@v3
-        with:
-          token: ${{ secrets.SVC_TOKEN }}
-
-      - name: Load environment variables
-        run: cat .github/.env >> $GITHUB_ENV
-
-      - name: Install Rust
-        uses: metaplex-foundation/actions/install-rust@v1
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-
-      - name: Install Solana
-        uses: metaplex-foundation/actions/install-solana@v1
-        with:
-          version: ${{ env.SOLANA_VERSION }}
-          cache: ${{ env.CACHE }}
-
-      - name: Install cargo-release
-        uses: metaplex-foundation/actions/install-cargo-release@v1
-        if: github.event.inputs.publish_crate == 'true'
-        with:
-          cache: ${{ env.CACHE }}
-
-      - name: Set RPC
-        run: |
-          if [ "${{ inputs.cluster }}" == "devnet" ]; then
-            echo RPC=${{ secrets.DEVNET_RPC }} >> $GITHUB_ENV
-          else
-            echo RPC=${{ secrets.MAINNET_RPC }} >> $GITHUB_ENV
-          fi
-
-      - name: Bump Program Version
-        run: |
-          IDL_NAME="mpl_`echo "${{ inputs.program }}" | tr - _`"
-          VERSION=`jq '.version' ./idls/${IDL_NAME}.json | sed 's/"//g'`
-          MAJOR=`echo ${VERSION} | cut -d. -f1`
-          MINOR=`echo ${VERSION} | cut -d. -f2`
-          PATCH=`echo ${VERSION} | cut -d. -f3`
-
-          if [ "${{ inputs.bump }}" == "major" ]; then
-             MAJOR=$((MAJOR + 1))
-             MINOR=0
-             PATCH=0
-          elif [ "${{ inputs.bump }}" == "minor" ]; then
-             MINOR=$((MINOR + 1))
-             PATCH=0
-          else
-             PATCH=$((PATCH + 1))
-          fi
-
-          PROGRAM_VERSION="${MAJOR}.${MINOR}.${PATCH}"
-
-          cp ./idls/${IDL_NAME}.json ./idls/${IDL_NAME}-previous.json
-          jq ".version = \"${PROGRAM_VERSION}\"" ./idls/${IDL_NAME}-previous.json > ./idls/${IDL_NAME}.json
-          rm ./idls/${IDL_NAME}-previous.json
-
-          echo PROGRAM_VERSION="${PROGRAM_VERSION}" >> $GITHUB_ENV
-
-      - name: Download program builds
-        uses: actions/download-artifact@v4
-        with:
-          name: program-builds
-
-      - name: Deploy Program
-        run: |
-          echo "Deploying ${{ inputs.program }} to ${{ inputs.cluster }}"
-
-          echo ${{ secrets.TOKEN_AUTH_RULES_DEPLOY_KEY }} > ./deploy-key.json
-
-          solana -v program deploy ./programs/.bin/mpl_token_auth_rules.so \
-            -u ${{ env.RPC }} \
-            --program-id auth9SigNpDKz4sJJ1DfCTuZrZNSAgh9sFD3rboVmgg \
-            -k ./deploy-key.json
-            
-          rm ./deploy-key.json
-
-      - name: Publish crate
-        working-directory: ./programs/${{ inputs.program }}
-        if: github.event.inputs.publish_crate == 'true' && github.event.inputs.cluster == 'mainnet-beta'
-        run: |
-          git stash
-          git config user.name "${{ env.COMMIT_USER_NAME }}"
-          git config user.email "${{ env.COMMIT_USER_EMAIL }}"
-
-          cargo login ${{ secrets.CRATES_TOKEN }}
-          cargo release ${{ inputs.bump }} --no-confirm --no-push --no-tag --execute
-
-          git reset --soft HEAD~1
-          git stash pop
-
-      - name: Commit and tag new version
-        uses: stefanzweifel/git-auto-commit-action@v4
-        if: github.event.inputs.publish_crate == 'true' && github.event.inputs.cluster == 'mainnet-beta'
-        with:
-          commit_message: Deploy mpl-${{ inputs.program }} program v${{ env.PROGRAM_VERSION }}
-          tagging_message: mpl-${{ inputs.program }}@v${{ env.PROGRAM_VERSION }}
+    # GitHub Actions cannot look secrets up by a computed name, so the
+    # per-cluster secrets are mapped onto the shared workflow's fixed names here.
+    secrets:
+      RPC_URL: >-
+        ${{ inputs.cluster == 'devnet' && secrets.DEVNET_RPC
+         || inputs.cluster == 'mainnet-beta' && secrets.MAINNET_RPC
+         || '' }}
+      PROGRAM_ID_KEYPAIR: ${{ secrets.TOKEN_AUTH_RULES_DEPLOY_KEY }}
+      SQUADS_BOT_KEY: ${{ secrets.SQUADS_BOT_KEY }}
+    with:
+      program: ${{ inputs.program }}
+      cluster: ${{ inputs.cluster }}
+      git_ref: ${{ needs.check_tag.outputs.sha }}
+      release_tag: ${{ needs.check_tag.outputs.type == 'release' && inputs.git_ref || '' }}
+      dry_run: ${{ inputs.dry_run }}

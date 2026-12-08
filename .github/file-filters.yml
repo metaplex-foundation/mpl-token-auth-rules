@@ -5,10 +5,11 @@
 # Programs.
 
 program_common: &program_common
-  - ".github/workflows/build-programs.yml"
-  - ".github/workflows/test-programs.yml"
   - ".github/workflows/main.yml"
-  - ".github/workflows/.env"
+  - ".github/file-filters.yml"
+  - ".github/programs.json"
+  - ".github/.env"
+  - "configs/scripts/program/**"
 
 token_auth_rules_program: &token_auth_rules_program
   - *program_common
@@ -20,9 +21,12 @@ programs: &programs
 # Clients.
 
 client_common: &client_common
-  - ".github/workflows/test-js.yml"
+  - *programs
   - ".github/workflows/main.yml"
-  - ".github/workflows/.env"
+  - ".github/file-filters.yml"
+  - ".github/programs.json"
+  - ".github/.env"
+  - "configs/scripts/client/**"
   - "configs/shank.cjs"
   - "configs/kinobi.cjs"
 
@@ -30,8 +34,13 @@ js_client: &js_client
   - *client_common
   - "clients/js/**"
 
+rust_client: &rust_client
+  - *client_common
+  - "clients/rust/**"
+
 clients: &clients
   - *js_client
+  - *rust_client
 
 # Any.
 

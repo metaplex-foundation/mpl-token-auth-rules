@@ -5,7 +5,7 @@ OUTPUT="./programs/.bin"
 # saves external programs binaries to the output directory
 source ${SCRIPT_DIR}/dump.sh ${OUTPUT}
 # go to parent folder
-cd $(dirname $(dirname ${SCRIPT_DIR}))
+cd $(dirname $(dirname $(dirname $SCRIPT_DIR)))
 
 if [ -z ${PROGRAMS+x} ]; then
     PROGRAMS="$(cat .github/.env | grep "PROGRAMS" | cut -d '=' -f 2)"
