@@ -1,4 +1,4 @@
-//! Prepares `../src/utils.rs` for `src/lib.rs` (see there).
+//! Prepares the program's `src/utils.rs` for `src/lib.rs` (see there).
 //!
 //! The file is compiled as-is except for one call: `AccountInfo::realloc`
 //! (solana-account-info 1.x/2.x) is `AccountInfo::resize` in 3.x. The function
@@ -7,15 +7,15 @@
 use std::{env, fs, path::PathBuf};
 
 fn main() {
-    let src = PathBuf::from("../src/utils.rs");
+    let src = PathBuf::from("../../src/utils.rs");
     println!("cargo:rerun-if-changed={}", src.display());
 
-    let code = fs::read_to_string(&src).expect("read ../src/utils.rs");
+    let code = fs::read_to_string(&src).expect("read ../../src/utils.rs");
     let from = ".realloc(new_size, false)";
     assert_eq!(
         code.matches(from).count(),
         1,
-        "../src/utils.rs changed: update program-tests/build.rs"
+        "../../src/utils.rs changed: update program-tests/program-src/build.rs"
     );
     let code = code
         .replace(from, ".resize(new_size)")

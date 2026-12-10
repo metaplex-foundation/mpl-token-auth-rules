@@ -1,0 +1,33 @@
+[package]
+name = "mpl-token-auth-rules-program-src"
+version = "0.0.0"
+description = "Test-only: the Token Auth Rules program's data modules compiled against solana-program 4.x"
+edition = "2021"
+publish = false
+
+# Its lib must not be named `mpl_token_auth_rules`: `solana-verify build
+# --library-name mpl_token_auth_rules` builds the first Cargo.toml it finds
+# with that lib name. The tests import it under that name instead (see
+# ../Cargo.toml).
+[lib]
+path = "src/lib.rs"
+# The program crate already runs the unit tests in these modules.
+test = false
+doctest = false
+
+[dependencies]
+borsh = { version = "1.5", features = ["derive"] }
+bytemuck = { version = "1.13.1", features = ["derive"] }
+mpl-token-metadata-context-derive = "0.2.1"
+num-derive = "0.3.3"
+num-traits = "0.2"
+rmp-serde = "1.1.1"
+serde = { version = "1.0.149", features = ["derive"] }
+serde_with = { version = "1.14.0", optional = true }
+shank = "0.3.0"
+solana-program = { path = "../solana-program-shim", package = "solana-program-shim" }
+thiserror = "1.0"
+
+[features]
+# Mirrors the program crate's feature; off by default, as in the tests' runs.
+serde-with-feature = ["serde_with"]

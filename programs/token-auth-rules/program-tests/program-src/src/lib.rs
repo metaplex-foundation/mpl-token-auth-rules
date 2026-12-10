@@ -1,20 +1,20 @@
-//! The program's data modules, compiled from `../src` for the integration
+//! The program's data modules, compiled from `programs/token-auth-rules/src` for the integration
 //! tests. Only the processor and entrypoint are left out.
 #![allow(clippy::all, dead_code, deprecated, non_local_definitions)]
 
-#[path = "../../src/error.rs"]
+#[path = "../../../src/error.rs"]
 pub mod error;
-#[path = "../../src/instruction.rs"]
+#[path = "../../../src/instruction.rs"]
 pub mod instruction;
-#[path = "../../src/payload.rs"]
+#[path = "../../../src/payload.rs"]
 pub mod payload;
-#[path = "../../src/pda.rs"]
+#[path = "../../../src/pda.rs"]
 pub mod pda;
-#[path = "../../src/state/mod.rs"]
+#[path = "../../../src/state/mod.rs"]
 pub mod state;
-#[path = "../../src/types.rs"]
+#[path = "../../../src/types.rs"]
 pub mod types;
-/// `../src/utils.rs` with one renamed call (see build.rs).
+/// The program's `utils.rs` with one renamed call (see build.rs).
 pub mod utils {
     include!(concat!(env!("OUT_DIR"), "/utils.rs"));
 }

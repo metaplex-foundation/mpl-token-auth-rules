@@ -3206,7 +3206,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "mpl-token-auth-rules-program-tests"
+name = "mpl-token-auth-rules-program-src"
 version = "0.0.0"
 dependencies = [
  "borsh",
@@ -3218,6 +3218,19 @@ dependencies = [
  "serde",
  "serde_with 1.14.0",
  "shank",
+ "solana-program-shim",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "mpl-token-auth-rules-program-tests"
+version = "0.0.0"
+dependencies = [
+ "borsh",
+ "mpl-token-auth-rules-program-src",
+ "num-traits",
+ "rmp-serde",
+ "serde",
  "solana-commitment-config",
  "solana-compute-budget-interface",
  "solana-program-shim",
@@ -3226,7 +3239,6 @@ dependencies = [
  "solana-system-interface 3.3.0",
  "spl-associated-token-account",
  "spl-token",
- "thiserror 1.0.69",
 ]
 
 [[package]]
