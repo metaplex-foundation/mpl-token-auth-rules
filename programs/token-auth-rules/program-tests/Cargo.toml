@@ -1,0 +1,35 @@
+[package]
+name = "mpl-token-auth-rules-program-tests"
+version = "0.0.0"
+description = "Integration tests for the Token Auth Rules program on solana-program-test 4.x (SBPF v3)"
+edition = "2021"
+publish = false
+autolib = false
+
+# The tests do not link the program crate. `program-src` compiles the
+# program's own data modules (state, payload, instruction builders, PDAs,
+# errors) from ../src against solana-program 4.x, so the bytes sent on-chain
+# come from the program's code. It is imported as `mpl_token_auth_rules`, so
+# the tests read as before.
+[dev-dependencies]
+borsh = { version = "1.5", features = ["derive"] }
+mpl_token_auth_rules = { path = "program-src", package = "mpl-token-auth-rules-program-src" }
+num-traits = "0.2"
+rmp-serde = "1.1.1"
+serde = { version = "1.0.149", features = ["derive"] }
+solana-commitment-config = "3.1"
+solana-compute-budget-interface = "3.0"
+solana-program = { path = "solana-program-shim", package = "solana-program-shim" }
+solana-program-test = { version = "~4.3", features = ["agave-unstable-api"] }
+solana-sdk = "4.1"
+solana-system-interface = { version = "3.1", features = ["bincode"] }
+spl-associated-token-account = { version = "8.0.0", features = ["no-entrypoint"] }
+spl-token = { version = "9.0.0", features = ["no-entrypoint"] }
+
+[features]
+# Gates the integration tests, which need the program binary (SBF_OUT_DIR).
+test-sbf = []
+serde-with-feature = ["mpl_token_auth_rules/serde-with-feature"]
+
+[workspace]
+members = ["program-src", "solana-program-shim"]

@@ -1,0 +1,10 @@
+[package]
+name = "solana-program-shim"
+version = "0.0.0"
+description = "Test-only facade: the solana-program 1.x paths the token-auth-rules sources use, served by solana-program 4.x"
+edition = "2021"
+publish = false
+
+[dependencies]
+solana-program = "4.1"
+solana-system-interface = { version = "3.1", features = ["bincode"] }

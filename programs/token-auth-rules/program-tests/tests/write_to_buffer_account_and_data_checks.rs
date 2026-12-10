@@ -16,7 +16,7 @@ use utils::{program_test, Operation};
 #[tokio::test]
 #[should_panic]
 async fn write_to_buffer_payer_not_signer_panics() {
-    let mut context = program_test().start_with_context().await;
+    let context = program_test().start_with_context().await;
 
     // --------------------------------
     // Create RuleSet
@@ -79,7 +79,7 @@ async fn write_to_buffer_payer_not_signer_panics() {
 
 #[tokio::test]
 async fn write_to_buffer_wrong_pda_fails() {
-    let mut context = program_test().start_with_context().await;
+    let context = program_test().start_with_context().await;
 
     // --------------------------------
     // Create RuleSet

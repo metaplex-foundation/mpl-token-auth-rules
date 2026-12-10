@@ -31,6 +31,8 @@ WORKING_DIR=$(pwd)
 SOLFMT="solfmt"
 export SBF_OUT_DIR="${WORKING_DIR}/${OUTPUT}"
 
+set -eo pipefail
+
 for p in ${PROGRAMS[@]}; do
     cd ${WORKING_DIR}/programs/${p}
 
@@ -38,5 +40,11 @@ for p in ${PROGRAMS[@]}; do
         CARGO_TERM_COLOR=always cargo test-sbf --sbf-out-dir ${WORKING_DIR}/${OUTPUT} ${ARGS} 2>&1 | ${SOLFMT}
     else
         cargo test-sbf --sbf-out-dir ${WORKING_DIR}/${OUTPUT} ${ARGS}
+    fi
+
+    # Integration tests live in their own crate (solana-program-test 4.x,
+    # which loads SBPF v3) and run against the binary built above.
+    if [ -f program-tests/Cargo.toml ]; then
+        cargo test --manifest-path program-tests/Cargo.toml --features test-sbf ${ARGS}
     fi
 done
