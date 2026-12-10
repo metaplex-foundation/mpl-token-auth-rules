@@ -31,7 +31,7 @@ WORKING_DIR=$(pwd)
 SOLFMT="solfmt"
 export SBF_OUT_DIR="${WORKING_DIR}/${OUTPUT}"
 
-set -e
+set -eo pipefail
 
 for p in ${PROGRAMS[@]}; do
     cd ${WORKING_DIR}/programs/${p}
