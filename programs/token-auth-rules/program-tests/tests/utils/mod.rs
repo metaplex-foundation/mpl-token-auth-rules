@@ -8,12 +8,13 @@ use mpl_token_auth_rules::{
 };
 use rmp_serde::Serializer;
 use serde::Serialize;
+use solana_compute_budget_interface::ComputeBudgetInstruction;
 use solana_program::{instruction::Instruction, pubkey::Pubkey};
 use solana_program_test::{BanksClientError, ProgramTest, ProgramTestContext};
 use solana_sdk::{
-    compute_budget::ComputeBudgetInstruction, program_pack::Pack, signature::Signer,
-    signer::keypair::Keypair, system_instruction, transaction::Transaction,
+    program_pack::Pack, signature::Signer, signer::keypair::Keypair, transaction::Transaction,
 };
+use solana_system_interface::instruction as system_instruction;
 use std::fmt::Display;
 
 pub const ADDITIONAL_COMPUTE: u32 = 400_000;
@@ -368,7 +369,17 @@ pub async fn create_big_rule_set_on_chain_with_loc(
         mpl_token_auth_rules::pda::find_buffer_address(context.payer.pubkey());
 
     let mut overwrite = true;
+    let mut sent_chunks: Vec<&[u8]> = Vec::new();
     for serialized_rule_set_chunk in serialized_rule_set.chunks(750) {
+        // A chunk identical to an earlier one (rule sets repeat long pubkey
+        // lists) would make an identical transaction, which the bank drops as
+        // already processed while reporting success, leaving a gap in the
+        // buffer. Sign that one with a fresh blockhash.
+        if sent_chunks.contains(&serialized_rule_set_chunk) {
+            context.get_new_latest_blockhash().await.unwrap();
+        }
+        sent_chunks.push(serialized_rule_set_chunk);
+
         // Create a `write_to_buffer` instruction.
         let write_to_buffer_ix = WriteToBufferBuilder::new()
             .payer(context.payer.pubkey())

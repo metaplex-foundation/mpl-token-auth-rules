@@ -10,9 +10,9 @@ use mpl_token_auth_rules::{
 };
 use solana_program_test::tokio;
 use solana_sdk::{
-    instruction::AccountMeta, signature::Signer, signer::keypair::Keypair, system_instruction,
-    transaction::Transaction,
+    instruction::AccountMeta, signature::Signer, signer::keypair::Keypair, transaction::Transaction,
 };
+use solana_system_interface::instruction as system_instruction;
 use utils::{
     create_associated_token_account, create_mint, create_test_merkle_tree_from_one_leaf,
     program_test, Operation, PayloadKey,

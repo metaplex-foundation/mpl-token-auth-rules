@@ -13,9 +13,10 @@ use mpl_token_auth_rules::{
 };
 use rmp_serde::Serializer;
 use serde::Serialize;
+use solana_commitment_config::CommitmentLevel;
 use solana_program::{pubkey, pubkey::Pubkey};
 use solana_program_test::{tokio, ProgramTestContext};
-use solana_sdk::{commitment_config::CommitmentLevel, signature::Signer, signer::keypair::Keypair};
+use solana_sdk::{signature::Signer, signer::keypair::Keypair};
 use utils::{
     program_test, DelegateScenario, MetadataDelegateRole, Operation, PayloadKey, TokenDelegateRole,
     TransferScenario,

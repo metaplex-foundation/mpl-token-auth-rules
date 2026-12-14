@@ -6,54 +6,43 @@ use mpl_token_auth_rules::{
     error::RuleSetError,
     instruction::{builders::ValidateBuilder, InstructionBuilder, ValidateArgs},
     payload::{Payload, PayloadType},
-    state::{ProgramOwnedList, RuleSetV2},
+    state::{Rule, RuleSetV1},
 };
 use solana_program_test::tokio;
 use solana_sdk::{
-    instruction::AccountMeta, signature::Signer, signer::keypair::Keypair, system_instruction,
-    transaction::Transaction,
+    instruction::AccountMeta, signature::Signer, signer::keypair::Keypair, transaction::Transaction,
 };
-use utils::{
-    create_associated_token_account, create_mint, program_test, Operation, PayloadKey,
-    ADDITIONAL_COMPUTE,
-};
+use solana_system_interface::instruction as system_instruction;
+use utils::{create_associated_token_account, create_mint, program_test, Operation, PayloadKey};
 
 #[tokio::test]
-async fn program_owned_list_v2() {
+async fn program_owned() {
     let mut context = program_test().start_with_context().await;
 
     // --------------------------------
     // Create RuleSet
     // --------------------------------
-
-    let mut programs = (0..600)
-        .map(|_| Keypair::new().pubkey())
-        .collect::<Vec<_>>();
-
-    programs.push(mpl_token_auth_rules::ID);
-
     // Create a Rule.  The target must be owned by the program ID specified in the Rule.
-    let rule = ProgramOwnedList::serialize(PayloadKey::Destination.to_string(), &programs).unwrap();
+    let rule = Rule::ProgramOwned {
+        program: mpl_token_auth_rules::ID,
+        field: PayloadKey::Destination.to_string(),
+    };
 
-    let rule_set = RuleSetV2::serialize(
-        context.payer.pubkey(),
-        "test rule_set",
-        &[Operation::Transfer {
-            scenario: utils::TransferScenario::Holder,
-        }
-        .to_string()],
-        &[&rule],
-    )
-    .unwrap();
+    // Create a RuleSet.
+    let mut rule_set = RuleSetV1::new("test rule_set".to_string(), context.payer.pubkey());
+    rule_set
+        .add(
+            Operation::Transfer {
+                scenario: utils::TransferScenario::Holder,
+            }
+            .to_string(),
+            rule,
+        )
+        .unwrap();
 
     // Put the RuleSet on chain.
-    let rule_set_addr = create_big_rule_set_on_chain!(
-        &mut context,
-        rule_set,
-        "test rule_set".to_string(),
-        Some(ADDITIONAL_COMPUTE)
-    )
-    .await;
+    let rule_set_addr =
+        create_rule_set_on_chain!(&mut context, rule_set, "test rule_set".to_string()).await;
 
     // --------------------------------
     // Validate fail prog owned but zero data length
@@ -123,27 +112,27 @@ async fn program_owned_list_v2() {
     let err = process_failing_validate_ix!(&mut context, validate_ix, vec![], None).await;
 
     // Check that error is what we expect.
-    assert_custom_error!(err, RuleSetError::DataIsEmpty);
+    assert_custom_error!(err, RuleSetError::ProgramOwnedCheckFailed);
 
     // --------------------------------
     // Validate nonzero data but owned by different program
     // --------------------------------
-    let source = Keypair::new();
+    let owner = Keypair::new();
 
     // Create an associated token account for the sole purpose of having an account that is owned
     // by a different program than what is in the rule.
     create_mint(
         &mut context,
         &mint,
-        &source.pubkey(),
-        Some(&source.pubkey()),
+        &owner.pubkey(),
+        Some(&owner.pubkey()),
         0,
     )
     .await
     .unwrap();
 
     let associated_token_account =
-        create_associated_token_account(&mut context, &source, &mint.pubkey())
+        create_associated_token_account(&mut context, &owner, &mint.pubkey())
             .await
             .unwrap();
 
@@ -190,7 +179,7 @@ async fn program_owned_list_v2() {
     let err = process_failing_validate_ix!(&mut context, validate_ix, vec![], None).await;
 
     // Check that error is what we expect.
-    assert_custom_error!(err, RuleSetError::ProgramOwnedListCheckFailed);
+    assert_custom_error!(err, RuleSetError::ProgramOwnedCheckFailed);
 
     // --------------------------------
     // Validate pass

@@ -6,17 +6,19 @@ use mpl_token_auth_rules::{
     error::RuleSetError,
     instruction::{builders::ValidateBuilder, InstructionBuilder, ValidateArgs},
     payload::{Payload, PayloadType},
-    state::{All, Amount, IsWallet, Namespace, Operator, ProgramOwnedList, RuleSetV2},
+    state::{CompareOp, Rule, RuleSetV1},
 };
+use rmp_serde::Serializer;
+use serde::Serialize;
 use solana_program::{instruction::InstructionError, pubkey, pubkey::Pubkey};
 use solana_program_test::{tokio, ProgramTestContext};
 use solana_sdk::{
     instruction::AccountMeta,
     signature::Signer,
     signer::keypair::Keypair,
-    system_instruction,
     transaction::{Transaction, TransactionError},
 };
+use solana_system_interface::instruction as system_instruction;
 use utils::{
     create_associated_token_account, create_mint, program_test, DelegateScenario,
     MetadataDelegateRole, Operation, PayloadKey, TokenDelegateRole, TransferScenario,
@@ -49,11 +51,11 @@ const ADVANCED_DELEGATE_PROGRAM_BASE_ALLOW_LIST: [Pubkey; 3] = [
 ];
 
 struct ComposedRules {
-    transfer_rule: Vec<u8>,
-    wallet_to_wallet_rule: Vec<u8>,
-    delegate_rule: Vec<u8>,
-    advanced_delegate_rule: Vec<u8>,
-    namespace_rule: Vec<u8>,
+    transfer_rule: Rule,
+    wallet_to_wallet_rule: Rule,
+    delegate_rule: Rule,
+    advanced_delegate_rule: Rule,
+    namespace_rule: Rule,
 }
 
 // Get the four Composed Rules used in this RuleSet.
@@ -61,68 +63,78 @@ fn get_composed_rules() -> ComposedRules {
     // --------------------------------
     // Create Primitive Rules
     // --------------------------------
-    let nft_amount = Amount::serialize(PayloadKey::Amount.to_string(), Operator::Eq, 1).unwrap();
+    let nft_amount = Rule::Amount {
+        field: PayloadKey::Amount.to_string(),
+        amount: 1,
+        operator: CompareOp::Eq,
+    };
 
     // Generate some random programs to add to the base lists.
     let random_programs = (0..18).map(|_| Keypair::new().pubkey()).collect::<Vec<_>>();
 
-    // Create a Rule.  The target must be owned by the program ID specified in the Rule.
-    let multi_field_program_allow_list = ProgramOwnedList::serialize(
-        format!(
+    let multi_field_program_allow_list = Rule::ProgramOwnedList {
+        programs: [
+            TRANSFER_PROGRAM_BASE_ALLOW_LIST.to_vec(),
+            random_programs.clone(),
+        ]
+        .concat(),
+        field: format!(
             "{}|{}|{}",
             PayloadKey::Source.to_string(),
             PayloadKey::Destination.to_string(),
             PayloadKey::Authority.to_string()
         ),
-        &[
-            TRANSFER_PROGRAM_BASE_ALLOW_LIST.to_vec(),
-            random_programs.clone(),
-        ]
-        .concat(),
-    )
-    .unwrap();
+    };
 
-    let source_is_wallet = IsWallet::serialize(PayloadKey::Source.to_string()).unwrap();
+    let source_is_wallet = Rule::IsWallet {
+        field: PayloadKey::Source.to_string(),
+    };
 
-    let dest_is_wallet = IsWallet::serialize(PayloadKey::Destination.to_string()).unwrap();
+    let dest_is_wallet = Rule::IsWallet {
+        field: PayloadKey::Destination.to_string(),
+    };
 
-    let delegate_program_allow_list = ProgramOwnedList::serialize(
-        PayloadKey::Delegate.to_string(),
-        &[
+    let delegate_program_allow_list = Rule::ProgramOwnedList {
+        programs: [
             DELEGATE_PROGRAM_BASE_ALLOW_LIST.to_vec(),
             random_programs.clone(),
         ]
         .concat(),
-    )
-    .unwrap();
+        field: PayloadKey::Delegate.to_string(),
+    };
 
-    let advanced_delegate_program_allow_list = ProgramOwnedList::serialize(
-        PayloadKey::Delegate.to_string(),
-        &[
+    let advanced_delegate_program_allow_list = Rule::ProgramOwnedList {
+        programs: [
             ADVANCED_DELEGATE_PROGRAM_BASE_ALLOW_LIST.to_vec(),
             random_programs,
         ]
         .concat(),
-    )
-    .unwrap();
+        field: PayloadKey::Delegate.to_string(),
+    };
 
     // --------------------------------
     // Create Composed Rules from
     // Primitive Rules
     // --------------------------------
     // amount is 1 && (source owner on allow list || dest owner on allow list || authority owner on allow list )
-    let transfer_rule = All::serialize(&[&nft_amount, &multi_field_program_allow_list]).unwrap();
+    let transfer_rule = Rule::All {
+        rules: vec![nft_amount.clone(), multi_field_program_allow_list],
+    };
 
     // (amount is 1 && source is wallet && dest is wallet)
-    let wallet_to_wallet_rule =
-        All::serialize(&[&nft_amount, &source_is_wallet, &dest_is_wallet]).unwrap();
+    let wallet_to_wallet_rule = Rule::All {
+        rules: vec![nft_amount.clone(), source_is_wallet, dest_is_wallet],
+    };
 
-    let delegate_rule = All::serialize(&[&nft_amount, &delegate_program_allow_list]).unwrap();
+    let delegate_rule = Rule::All {
+        rules: vec![nft_amount.clone(), delegate_program_allow_list],
+    };
 
-    let advanced_delegate_rule =
-        All::serialize(&[&nft_amount, &advanced_delegate_program_allow_list]).unwrap();
+    let advanced_delegate_rule = Rule::All {
+        rules: vec![nft_amount, advanced_delegate_program_allow_list],
+    };
 
-    let namespace_rule = Namespace::serialize().unwrap();
+    let namespace_rule = Rule::Namespace;
 
     ComposedRules {
         transfer_rule,
@@ -133,162 +145,199 @@ fn get_composed_rules() -> ComposedRules {
     }
 }
 
-fn get_royalty_rule_set(owner: Pubkey, omit: &str) -> Vec<u8> {
-    // Get transfer and wallet-to-wallet rules.
-    let royalty_rules = get_composed_rules();
+fn get_royalty_rule_set(owner: Pubkey) -> RuleSetV1 {
+    // Create a RuleSet.
+    let mut royalty_rule_set = RuleSetV1::new(RULE_SET_NAME.to_string(), owner);
 
-    let mut operations = Vec::new();
-    let mut rules: Vec<&[u8]> = Vec::new();
+    // Get transfer and wallet-to-wallet rules.
+    let rules = get_composed_rules();
 
     // --------------------------------
     // Set up transfer operations
     // --------------------------------
-
-    let operation = Operation::TransferNamespace.to_string();
-    if omit != operation {
-        operations.push(operation);
-        rules.push(&royalty_rules.transfer_rule);
-    }
-
-    let operation = Operation::Transfer {
+    let transfer_operation = Operation::TransferNamespace;
+    let transfer_owner_operation = Operation::Transfer {
         scenario: TransferScenario::Holder,
-    }
-    .to_string();
-    if omit != operation {
-        operations.push(operation);
-        rules.push(&royalty_rules.namespace_rule);
-    }
+    };
 
-    let operation = Operation::Transfer {
+    let transfer_transfer_delegate_operation = Operation::Transfer {
         scenario: TransferScenario::TransferDelegate,
-    }
-    .to_string();
-    if omit != operation {
-        operations.push(operation);
-        rules.push(&royalty_rules.namespace_rule);
-    }
+    };
 
-    let operation = Operation::Transfer {
+    let transfer_sale_delegate_operation = Operation::Transfer {
         scenario: TransferScenario::SaleDelegate,
-    }
-    .to_string();
-    if omit != operation {
-        operations.push(operation);
-        rules.push(&royalty_rules.namespace_rule);
-    }
+    };
 
-    let operation = Operation::Transfer {
+    let transfer_migration_delegate_operation = Operation::Transfer {
         scenario: TransferScenario::MigrationDelegate,
-    }
-    .to_string();
-    if omit != operation {
-        operations.push(operation);
-        rules.push(&royalty_rules.namespace_rule);
-    }
+    };
 
-    let operation = Operation::Transfer {
+    let transfer_wallet_to_wallet_operation = Operation::Transfer {
         scenario: TransferScenario::WalletToWallet,
-    }
-    .to_string();
-    if omit != operation {
-        operations.push(operation);
-        rules.push(&royalty_rules.wallet_to_wallet_rule);
-    }
+    };
+
+    royalty_rule_set
+        .add(transfer_operation.to_string(), rules.transfer_rule.clone())
+        .unwrap();
+    royalty_rule_set
+        .add(
+            transfer_owner_operation.to_string(),
+            rules.namespace_rule.clone(),
+        )
+        .unwrap();
+    royalty_rule_set
+        .add(
+            transfer_transfer_delegate_operation.to_string(),
+            rules.namespace_rule.clone(),
+        )
+        .unwrap();
+    royalty_rule_set
+        .add(
+            transfer_sale_delegate_operation.to_string(),
+            rules.namespace_rule.clone(),
+        )
+        .unwrap();
+    royalty_rule_set
+        .add(
+            transfer_migration_delegate_operation.to_string(),
+            rules.namespace_rule.clone(),
+        )
+        .unwrap();
+    royalty_rule_set
+        .add(
+            transfer_wallet_to_wallet_operation.to_string(),
+            rules.wallet_to_wallet_rule,
+        )
+        .unwrap();
 
     // --------------------------------
     // Setup metadata delegate operations
     // --------------------------------
+    let delegate_operation = Operation::DelegateNamespace;
+    let metadata_delegate_authority_operation = Operation::Delegate {
+        scenario: DelegateScenario::Metadata(MetadataDelegateRole::Authority),
+    };
 
-    operations.push(Operation::DelegateNamespace.to_string());
-    rules.push(&royalty_rules.delegate_rule);
+    let metadata_delegate_collection_operation = Operation::Delegate {
+        scenario: DelegateScenario::Metadata(MetadataDelegateRole::Collection),
+    };
 
-    operations.push(
-        Operation::Delegate {
-            scenario: DelegateScenario::Metadata(MetadataDelegateRole::Authority),
-        }
-        .to_string(),
-    );
-    rules.push(&royalty_rules.namespace_rule);
+    let metadata_delegate_use_operation = Operation::Delegate {
+        scenario: DelegateScenario::Metadata(MetadataDelegateRole::Use),
+    };
 
-    operations.push(
-        Operation::Delegate {
-            scenario: DelegateScenario::Metadata(MetadataDelegateRole::Collection),
-        }
-        .to_string(),
-    );
-    rules.push(&royalty_rules.namespace_rule);
+    let metadata_delegate_update_operation = Operation::Delegate {
+        scenario: DelegateScenario::Metadata(MetadataDelegateRole::Update),
+    };
 
-    operations.push(
-        Operation::Delegate {
-            scenario: DelegateScenario::Metadata(MetadataDelegateRole::Use),
-        }
-        .to_string(),
-    );
-    rules.push(&royalty_rules.namespace_rule);
+    royalty_rule_set
+        .add(delegate_operation.to_string(), rules.delegate_rule.clone())
+        .unwrap();
 
-    operations.push(
-        Operation::Delegate {
-            scenario: DelegateScenario::Metadata(MetadataDelegateRole::Update),
-        }
-        .to_string(),
-    );
-    rules.push(&royalty_rules.namespace_rule);
+    royalty_rule_set
+        .add(
+            metadata_delegate_authority_operation.to_string(),
+            rules.namespace_rule.clone(),
+        )
+        .unwrap();
+    royalty_rule_set
+        .add(
+            metadata_delegate_collection_operation.to_string(),
+            rules.namespace_rule.clone(),
+        )
+        .unwrap();
+    royalty_rule_set
+        .add(
+            metadata_delegate_use_operation.to_string(),
+            rules.namespace_rule.clone(),
+        )
+        .unwrap();
+    royalty_rule_set
+        .add(
+            metadata_delegate_update_operation.to_string(),
+            rules.namespace_rule.clone(),
+        )
+        .unwrap();
 
     // --------------------------------
     // Setup token delegate operations
     // --------------------------------
+    let token_delegate_sale_operation = Operation::Delegate {
+        scenario: DelegateScenario::Token(TokenDelegateRole::Sale),
+    };
 
-    operations.push(
-        Operation::Delegate {
-            scenario: DelegateScenario::Token(TokenDelegateRole::Sale),
-        }
-        .to_string(),
-    );
-    rules.push(&royalty_rules.namespace_rule);
+    let token_delegate_transfer_operation = Operation::Delegate {
+        scenario: DelegateScenario::Token(TokenDelegateRole::Transfer),
+    };
 
-    operations.push(
-        Operation::Delegate {
-            scenario: DelegateScenario::Token(TokenDelegateRole::Transfer),
-        }
-        .to_string(),
-    );
-    rules.push(&royalty_rules.namespace_rule);
+    let token_delegate_locked_transfer_operation = Operation::Delegate {
+        scenario: DelegateScenario::Token(TokenDelegateRole::LockedTransfer),
+    };
 
-    operations.push(
-        Operation::Delegate {
-            scenario: DelegateScenario::Token(TokenDelegateRole::LockedTransfer),
-        }
-        .to_string(),
-    );
-    rules.push(&royalty_rules.advanced_delegate_rule);
+    let token_delegate_utility_operation = Operation::Delegate {
+        scenario: DelegateScenario::Token(TokenDelegateRole::Utility),
+    };
 
-    operations.push(
-        Operation::Delegate {
-            scenario: DelegateScenario::Token(TokenDelegateRole::Utility),
-        }
-        .to_string(),
-    );
-    rules.push(&royalty_rules.namespace_rule);
+    let token_delegate_staking_operation = Operation::Delegate {
+        scenario: DelegateScenario::Token(TokenDelegateRole::Staking),
+    };
 
-    operations.push(
-        Operation::Delegate {
-            scenario: DelegateScenario::Token(TokenDelegateRole::Staking),
-        }
-        .to_string(),
-    );
-    rules.push(&royalty_rules.namespace_rule);
+    royalty_rule_set
+        .add(
+            token_delegate_sale_operation.to_string(),
+            rules.namespace_rule.clone(),
+        )
+        .unwrap();
+    royalty_rule_set
+        .add(
+            token_delegate_transfer_operation.to_string(),
+            rules.namespace_rule.clone(),
+        )
+        .unwrap();
 
-    // Create a RuleSetV2.
-    RuleSetV2::serialize(owner, RULE_SET_NAME, &operations, &rules).unwrap()
+    // --------------------------------
+    // NOTE THIS IS THE ONLY OPERATION
+    // THAT USES THE ADVANCED DELEGATE
+    // RULE.
+    // --------------------------------
+    royalty_rule_set
+        .add(
+            token_delegate_locked_transfer_operation.to_string(),
+            rules.advanced_delegate_rule,
+        )
+        .unwrap();
+
+    royalty_rule_set
+        .add(
+            token_delegate_utility_operation.to_string(),
+            rules.namespace_rule.clone(),
+        )
+        .unwrap();
+
+    royalty_rule_set
+        .add(
+            token_delegate_staking_operation.to_string(),
+            rules.namespace_rule,
+        )
+        .unwrap();
+
+    print!("Royalty Rule Set: {:#?}", royalty_rule_set);
+
+    royalty_rule_set
 }
 
 async fn create_royalty_rule_set(context: &mut ProgramTestContext) -> Pubkey {
-    let royalty_rule_set = get_royalty_rule_set(context.payer.pubkey(), "");
+    let royalty_rule_set = get_royalty_rule_set(context.payer.pubkey());
+
+    let mut serialized_rule_set = Vec::new();
+    royalty_rule_set
+        .serialize(&mut Serializer::new(&mut serialized_rule_set))
+        .unwrap();
 
     // Put the `RuleSet` on chain.
     create_big_rule_set_on_chain!(
         context,
-        royalty_rule_set,
+        serialized_rule_set,
         RULE_SET_NAME.to_string(),
         Some(ADDITIONAL_COMPUTE)
     )
@@ -299,12 +348,19 @@ async fn create_incomplete_royalty_rule_set(
     context: &mut ProgramTestContext,
     missing_op: String,
 ) -> Pubkey {
-    let royalty_rule_set = get_royalty_rule_set(context.payer.pubkey(), &missing_op);
+    let mut royalty_rule_set = get_royalty_rule_set(context.payer.pubkey());
+    // Remove a namespaced operation to verify it fails.
+    royalty_rule_set.operations.remove(&missing_op);
+
+    let mut serialized_rule_set = Vec::new();
+    royalty_rule_set
+        .serialize(&mut Serializer::new(&mut serialized_rule_set))
+        .unwrap();
 
     // Put the `RuleSet` on chain.
     create_big_rule_set_on_chain!(
         context,
-        royalty_rule_set,
+        serialized_rule_set,
         RULE_SET_NAME.to_string(),
         Some(ADDITIONAL_COMPUTE)
     )
@@ -641,15 +697,11 @@ async fn prog_owned_to_prog_owned() {
     assert_eq!(mpl_token_auth_rules::ID, first_on_chain_account.owner);
 
     // Create destination `RuleSet`.
-    let second_rule_set =
-        RuleSetV2::serialize(context.payer.pubkey(), "second_rule_set", &[], &[]).unwrap();
+    let second_rule_set = RuleSetV1::new("second_rule_set".to_string(), context.payer.pubkey());
 
-    let second_rule_set_addr = create_rule_set_on_chain_serialized!(
-        &mut context,
-        second_rule_set,
-        "second_rule_set".to_string()
-    )
-    .await;
+    let second_rule_set_addr =
+        create_rule_set_on_chain!(&mut context, second_rule_set, "second_rule_set".to_string())
+            .await;
 
     // Get second on-chain account.
     let second_on_chain_account = context

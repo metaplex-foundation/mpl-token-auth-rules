@@ -19,7 +19,7 @@ use utils::{program_test, Operation};
 #[tokio::test]
 #[should_panic]
 async fn create_payer_not_signer_panics() {
-    let mut context = program_test().start_with_context().await;
+    let context = program_test().start_with_context().await;
 
     // --------------------------------
     // Create RuleSet
@@ -76,7 +76,7 @@ async fn create_payer_not_signer_panics() {
 
 #[tokio::test]
 async fn create_rule_set_empty_buffer_fails() {
-    let mut context = program_test().start_with_context().await;
+    let context = program_test().start_with_context().await;
 
     // --------------------------------
     // Create RuleSet
@@ -152,7 +152,7 @@ async fn create_rule_set_empty_buffer_fails() {
 
 #[tokio::test]
 async fn create_rule_set_partial_buffer_fails() {
-    let mut context = program_test().start_with_context().await;
+    let context = program_test().start_with_context().await;
 
     // --------------------------------
     // Create RuleSet
@@ -257,7 +257,7 @@ async fn create_rule_set_partial_buffer_fails() {
 
 #[tokio::test]
 async fn create_rule_set_empty_rule_set_fails() {
-    let mut context = program_test().start_with_context().await;
+    let context = program_test().start_with_context().await;
 
     // --------------------------------
     // Fail on-chain creation
@@ -299,7 +299,7 @@ async fn create_rule_set_empty_rule_set_fails() {
 
 #[tokio::test]
 async fn create_rule_set_name_too_long_fails() {
-    let mut context = program_test().start_with_context().await;
+    let context = program_test().start_with_context().await;
 
     // --------------------------------
     // Create RuleSet
@@ -372,7 +372,7 @@ async fn create_rule_set_name_too_long_fails() {
 
 #[tokio::test]
 async fn create_rule_set_wrong_owner_fails() {
-    let mut context = program_test().start_with_context().await;
+    let context = program_test().start_with_context().await;
 
     // --------------------------------
     // Create RuleSet
@@ -440,7 +440,7 @@ async fn create_rule_set_wrong_owner_fails() {
 
 #[tokio::test]
 async fn create_rule_set_buffer_with_different_name_fails() {
-    let mut context = program_test().start_with_context().await;
+    let context = program_test().start_with_context().await;
 
     // --------------------------------
     // Create RuleSet
@@ -547,7 +547,7 @@ async fn create_rule_set_buffer_with_different_name_fails() {
 
 #[tokio::test]
 async fn create_rule_set_to_wallet_fails() {
-    let mut context = program_test().start_with_context().await;
+    let context = program_test().start_with_context().await;
 
     // --------------------------------
     // Create RuleSet
@@ -609,7 +609,7 @@ async fn create_rule_set_to_wallet_fails() {
 
 #[tokio::test]
 async fn create_rule_set_to_wrong_pda_fails() {
-    let mut context = program_test().start_with_context().await;
+    let context = program_test().start_with_context().await;
 
     // --------------------------------
     // Create RuleSet
